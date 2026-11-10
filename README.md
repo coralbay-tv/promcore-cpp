@@ -9,16 +9,15 @@ It implements the [Prometheus Data Model](https://prometheus.io/docs/concepts/da
 
 ## ✨ Goals and Design Philosophy
 
-`promcore-cpp` is a **leaner**, **simplified**, and **type-flexible** fork of `prometheus-cpp`, focused on core metric functionality and atomic performance.
+`promcore-cpp` is a **leaner**, **simplified**, and **type-flexible** fork of `prometheus-cpp`, focused on core metric functionality, execution efficiency, and atomic performance.
 
-### Key differences
-- **Lightweight core:** The HTTP server, pull, and push components have been removed.
-- **Core focus:** Only essential metric primitives remain (`Counter`, `Gauge`, `Histogram`, `Summary`, etc.).
-- **Atomic/concurrency awareness:** For `Gauge` and `Counter`, both integer and floating-point variants are provided:
-  - `CounterInt` → `std::atomic<int64_t>`
-  - `CounterDouble` → `std::atomic<double>`
-
-Use of integer atomics can lead to **significant performance improvements**, especially under contention.
+### Key differences & Optimizations
+- **Lightweight core:** The HTTP server, pull, and push components have been removed to eliminate unnecessary dependencies and overhead.
+- **Core focus:** Only essential metric primitives remain (`Counter`, `Gauge`, `Histogram`, `Summary`, `Info`).
+- **Hardware-efficient atomics:** `Gauge` and `Counter` provide both integer and floating-point variants:
+  - `CounterInt` / `GaugeInt` → `std::atomic<int64_t>` (single-instruction `lock add` / `LDADD`)
+  - `CounterDouble` / `GaugeDouble` → `std::atomic<double>`
+- **Relaxed memory ordering:** All atomic metric operations utilize `std::memory_order_relaxed`, avoiding unnecessary CPU cache flushes and memory barriers while maintaining 100% atomic accuracy and monotonicity.
 
 ---
 
@@ -31,7 +30,7 @@ Examining the generated assembly (x86-64) shows why.
 
 ```cpp
 void ChangeDouble(std::atomic<double>& atomic, double value) {
-    atomic.fetch_add(value);
+    atomic.fetch_add(value, std::memory_order_relaxed);
 }
 ```
 
@@ -60,7 +59,7 @@ This loop repeatedly performs a **compare-and-swap (CAS)** operation until succe
 
 ```cpp
 void ChangeInt(std::atomic<int64_t>& atomic, int64_t value) {
-    atomic.fetch_add(value);
+    atomic.fetch_add(value, std::memory_order_relaxed);
 }
 ```
 
@@ -77,10 +76,18 @@ Here, the `lock add` instruction performs the operation atomically in a single s
 When precision requirements allow, **prefer integer atomics** for counters and gauges.  
 Use floating-point atomics only when sub-integer increments are required.
 
+### ⚡ Memory Ordering: Why Relaxed Ordering Matters
+
+By default, standard C++ atomic operations use sequential consistency (`std::memory_order_seq_cst`), which enforces strict cross-variable ordering across threads by inserting expensive CPU memory barriers (such as `MFENCE`/`XCHG` on x86 or `DMB ISH` on ARM64).
+
+Because metric counters and gauges represent independent telemetry values rather than inter-thread synchronization flags:
+- `promcore-cpp` uses **`std::memory_order_relaxed`** across all counter and gauge operations (`Increment`, `Decrement`, `Set`, `Value`).
+- **Guaranteed correctness:** Atomic Read-Modify-Write (RMW) guarantees ensure no updates are ever lost, and monotonicity is strictly preserved.
+- **Maximized throughput:** Removes CPU pipeline stalls and store-buffer drains, allowing the CPU and compiler to optimize instruction scheduling under heavy multi-threaded contention.
+
 ### ARM/AArch64 Note
 
-On ARMv8/AArch64, integer atomics also map efficiently to hardware instructions, while floating-point atomics may fall back to CAS loops or library calls.  
-The same performance gap observed on x86 applies — often even more pronounced on ARM.
+On ARMv8/AArch64 (including Apple Silicon and AWS Graviton), integer atomics compile to dedicated atomic instructions (such as `LDADD`), and relaxed memory ordering avoids expensive `DMB ISH` / `STLR` barrier instructions. The performance advantage over sequential consistency and floating-point CAS loops is even more pronounced on ARM architectures.
 
 ---
 
