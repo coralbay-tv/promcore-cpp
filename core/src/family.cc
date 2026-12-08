@@ -89,8 +89,9 @@ template <typename T>
 std::vector<MetricFamily> Family<T>::Collect() const {
   std::lock_guard<std::mutex> lock{mutex_};
 
+  auto families = std::vector<MetricFamily>{};
   if (metrics_.empty()) {
-    return {};
+    return families;
   }
 
   auto family = MetricFamily{};
@@ -99,9 +100,10 @@ std::vector<MetricFamily> Family<T>::Collect() const {
   family.type = T::metric_type;
   family.metric.reserve(metrics_.size());
   for (const auto& m : metrics_) {
-    family.metric.push_back(std::move(CollectMetric(m.first, m.second.get())));
+    family.metric.push_back(CollectMetric(m.first, m.second.get()));
   }
-  return {family};
+  families.push_back(std::move(family));
+  return families;
 }
 
 template <typename T>

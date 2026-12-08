@@ -24,17 +24,21 @@ template <typename TYPE>
 void GaugeType<TYPE>::Decrement(const TYPE value) { Change(TYPE{-1} * value); }
 
 template <typename TYPE>
-void GaugeType<TYPE>::Set(const TYPE value) { value_.store(value); }
+void GaugeType<TYPE>::Set(const TYPE value) {
+  value_.store(value, std::memory_order_relaxed);
+}
 
 template <typename TYPE>
 void GaugeType<TYPE>::Change(const TYPE value) {
 #if __cpp_lib_atomic_float >= 201711L
-  value_.fetch_add(value);
+  value_.fetch_add(value, std::memory_order_relaxed);
 #else
   // Pre-C++ 20 fallback: busy loop (which might be more expansive than using
   // fetch_add).
-  auto current = value_.load();
-  while (!value_.compare_exchange_weak(current, current + value)) {
+  auto current = value_.load(std::memory_order_relaxed);
+  while (!value_.compare_exchange_weak(current, current + value,
+                                       std::memory_order_relaxed,
+                                       std::memory_order_relaxed)) {
     // intentionally empty block
   }
 #endif
@@ -47,7 +51,9 @@ void GaugeType<TYPE>::SetToCurrentTime() {
 }
 
 template <typename TYPE>
-TYPE GaugeType<TYPE>::Value() const { return value_; }
+TYPE GaugeType<TYPE>::Value() const {
+  return value_.load(std::memory_order_relaxed);
+}
 
 template <typename TYPE>
 ClientMetric GaugeType<TYPE>::Collect() const {

@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 namespace promcore {
 namespace {
 
@@ -59,6 +63,36 @@ TYPED_TEST(CounterTest, reset) {
   this->counter.Increment(ValueType{5});
   this->counter.Increment();
   EXPECT_EQ(this->counter.Value(), ValueType{6});
+}
+
+TYPED_TEST(CounterTest, concurrent_increments_never_negative) {
+  using ValueType = typename TestFixture::ValueType;
+  constexpr int kThreads = 8;
+  constexpr int kOpsPerThread = 50000;
+  std::atomic<bool> start{false};
+  std::atomic<bool> saw_negative{false};
+  std::vector<std::thread> threads;
+
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&]() {
+      while (!start.load(std::memory_order_relaxed)) {
+      }
+      for (int i = 0; i < kOpsPerThread; ++i) {
+        this->counter.Increment();
+        if (this->counter.Value() < ValueType{0}) {
+          saw_negative.store(true, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+
+  start.store(true, std::memory_order_relaxed);
+  for (auto& th : threads) {
+    th.join();
+  }
+
+  EXPECT_FALSE(saw_negative.load());
+  EXPECT_EQ(this->counter.Value(), ValueType{kThreads * kOpsPerThread});
 }
 
 }  // namespace

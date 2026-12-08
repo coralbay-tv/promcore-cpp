@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 namespace promcore {
 namespace {
 
@@ -89,6 +93,35 @@ TYPED_TEST(GaugeTest, set_to_current_time) {
   using ValueType = typename TestFixture::ValueType;
   this->gauge.SetToCurrentTime();
   EXPECT_GT(this->gauge.Value(), ValueType{0});
+}
+
+TYPED_TEST(GaugeTest, concurrent_increments_and_decrements) {
+  using ValueType = typename TestFixture::ValueType;
+  constexpr int kThreads = 8;
+  constexpr int kOpsPerThread = 50000;
+  std::atomic<bool> start{false};
+  std::vector<std::thread> threads;
+
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t]() {
+      while (!start.load(std::memory_order_relaxed)) {
+      }
+      for (int i = 0; i < kOpsPerThread; ++i) {
+        if (t % 2 == 0) {
+          this->gauge.Increment();
+        } else {
+          this->gauge.Decrement();
+        }
+      }
+    });
+  }
+
+  start.store(true, std::memory_order_relaxed);
+  for (auto& th : threads) {
+    th.join();
+  }
+
+  EXPECT_EQ(this->gauge.Value(), ValueType{0});
 }
 
 }  // namespace
